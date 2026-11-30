@@ -101,6 +101,7 @@ class WaypointManagerMaprun(Node):
         self.stop_global_pub = self.create_publisher(PointStamped, "/stop_global_position", qos_profile)
         self.stop_marker_pub = self.create_publisher(Marker, "/stop_global_marker", qos_profile)
         self.skip_path_stop_pub = self.create_publisher(std_msgs.Int32, '/skip_path_stop', qos_profile)
+        self.match_success_pub = self.create_publisher(std_msgs.Int32, '/match_flag', qos_profile)
         self.fused_pub = self.create_publisher(nav_msgs.Odometry, '/odom_ekf_match', qos_profile)
         self.fused_msg = nav_msgs.Odometry()
 
@@ -122,22 +123,27 @@ class WaypointManagerMaprun(Node):
             [74, 1.5],
             [92, 1.5],
             [97, 1.5],
+            [114, 1.5],
+            [115, 1.5],
             [128, 1.5],
             [143, 1.5],
             [144, 1.5],
+            [195, 1.5],
             [197, 1.5],
             [198, 1.5],
             [199, 1.5],
             [200, 1.5],
+            [241, 1.5],
             [278, 1.5],
             [279, 1.5],
             [280, 1.5],
             [304, 1.5],
-            [305, 1.5],
-            [354, 1.5],
+            [305, 4.5],
+            [354, 4.5],
             [357, 1.5],
             [358, 1.5],
             [378, 1.5],
+            [395, 3.5],
             [412, 1.5],
             [417, 1.5],
             [433, 1.5],
@@ -161,13 +167,14 @@ class WaypointManagerMaprun(Node):
             128: [0.0, 0.0],  # waypoint_number 14だけy方向に-2 m
             129: [0.0, 1.0],  # waypoint_number 14だけy方向に-2 m
             143: [2.0, 0.0],  # waypoint_number 14だけy方向に-2 m
-            144: [2.0, 0.0],  # waypoint_number 14だけy方向に-2 m
-            145: [1.0, 0.0],  # waypoint_number 14だけy方向に-2 m
-            146: [1.0, 0.0],  # waypoint_number 14だけy方向に-2 m
-            147: [1.0, 0.0],  # waypoint_number 14だけy方向に-2 m
+            144: [2.0, -0.5],  # waypoint_number 14だけy方向に-2 m
+            145: [0.0, 0.0],  # waypoint_number 14だけy方向に-2 m
+            146: [0.0, 0.0],  # waypoint_number 14だけy方向に-2 m
+            147: [0.0, 0.0],  # waypoint_number 14だけy方向に-2 m
             148: [-1.0, 0.0],  # waypoint_number 14だけy方向に-2 m
             149: [-2.0, 0.0],  # waypoint_number 14だけy方向に-2 m
-            150: [-2.0, 0.0],  # waypoint_number 14だけy方向に-2 m
+            150: [-4.0, 0.0],  # waypoint_number 14だけy方向に-2 m
+            151: [-2.0, 0.0],  # waypoint_number 14だけy方向に-2 m
             155: [0.5, 0.0],  # waypoint_number 14だけy方向に-2 m
             156: [1.5, 0.0],  # waypoint_number 14だけy方向に-2 m
             158: [1.0, 0.0],  # waypoint_number 14だけy方向に-2 m
@@ -179,6 +186,7 @@ class WaypointManagerMaprun(Node):
             167: [-0.5, 0.0],  # waypoint_number 14だけy方向に-2 m
             169: [1.0, 0.0],  # waypoint_number 14だけy方向に-2 m
             170: [2.0, 0.0],  # waypoint_number 14だけy方向に-2 m
+            241: [0.0, -1.0],  # waypoint_number 14だけy方向に-2 m
             305: [0.0, 2.0],  # waypoint_number 14だけy方向に-2 m
             337: [0.5, 0.0],  # waypoint_number 14だけy方向に-2 m
             338: [-1.0, 0.0],  # waypoint_number 14だけy方向に-2 m
@@ -195,6 +203,8 @@ class WaypointManagerMaprun(Node):
             353: [0.5, 0.0],  # waypoint_number 14だけy方向に-2 m
             354: [1.5, 3.0],  # waypoint_number 14だけy方向に-2 m
             378: [-2.0, 0.0],  # waypoint_number 14だけy方向に-2 m
+            395: [-3.0, 0.0],  # waypoint_number 14だけy方向に-2 m
+            396: [-2.0, 0.0],  # waypoint_number 14だけy方向に-2 m
             412: [0.0, 1.5],  # waypoint_number 14だけy方向に-2 m
             439: [1.0, 0.0],  # waypoint_number 14だけy方向に-2 m
             440: [0.0, 1.5],  # waypoint_number 14だけy方向に-2 m
@@ -246,6 +256,7 @@ class WaypointManagerMaprun(Node):
         self.ref_slam_odom_y = 0.0
 
         self.match_per_threshold = 0.4 # use fusion match percentage 0.6 ground / rgb 0,35
+        self.match_flag = 0
         self.match_dist = 1.5 # matching dist
         self.odom_error_threshold = 0.5
         
@@ -290,6 +301,11 @@ class WaypointManagerMaprun(Node):
         ### gps position init #########
         self.start_position_init_x = 0.0 #[m]
         self.start_position_init_y = 0.0#4.2 #[m]
+
+        # odomの急激な位置変化を検出するための変数
+        self.last_odom_raw_pos = None
+        # 1回の更新で許容する最大移動距離 [m]
+        self.max_odom_jump = 4.0
 
         map_base_name = "waypoint_map_rgb"
         self.folder_path = os.path.expanduser(folder_path)
@@ -379,14 +395,14 @@ class WaypointManagerMaprun(Node):
             [ -3.0,  -1.5,  -1.0,   4.0,  -5, 128], # test2
             [ -1.0,   1.0, -12.0,  12.0,  -5, 143], # test2
             [  0.0,   2.0, -12.0,  12.0, -95, 144], # test2 [ -1.0,   1.0, -12.0,  12.0, -95, 144],
-            [  2.0,   5.0,  -2.0,  12.0, 177, 198], # test2
+            [ 1.25,   5.0,  -2.0,  12.0, 177, 198], # test2
             [ -4.6,  -3.5, -12.0,  12.0,  -2, 306], # test2 [ -2.5,  12.0,  -1.0,  12.0,  -2, 305], # test2
-            [-12.0,  12.0,  -1.5,   1.0,  96, 354], # test2 [-12.0,  12.0,   1.0,   3.0,  96, 354],
+            [-12.0,  12.0,  -1.8,   1.0,  96, 354], # test2 [-12.0,  12.0,   1.0,   3.0,  96, 354],
             [ -2.0,   0.0,  -5.5,  -4.0,  89, 358], # test2 [ -2.0,   0.0,  -6.0,  -4.0,  89, 358],
             [  0.0,   2.0, -12.0,  12.0, 179, 378], # test2 [  1.0,   3.0, -12.0,  12.0, 179, 378],
-            [-12.0,  12.0,  -2.5,  -0.5,  85, 412], # test2 [-12.0,  12.0,  -3.5,  -1.5,  85, 412],
-            [-12.0,  12.0,  -4.0,  -2.0,  85, 417], # test2 [-12.0,  12.0,  -5.0,  -3.0,  85, 417],
-            [ -2.0,   0.0,  -6.5,  -3.5,  64, 434], # test2 [ -2.0,   0.0,  -6.0,  -3.5,  64, 434],
+            [-12.0,  12.0,  -2.0,  -0.5,  85, 412], # test2 [-12.0,  12.0,  -3.5,  -1.5,  85, 412],
+            [-12.0,  12.0,  -3.5,  -2.0,  85, 417], # test2 [-12.0,  12.0,  -5.0,  -3.0,  85, 417],
+            [-12.0,  12.0,  -5.5,  -3.5,  64, 434], # test2 [ -2.0,   0.0,  -6.0,  -3.5,  64, 434],
             [-12.0,  12.0, -1.25,   1.0, 102, 440], # test2 [-12.0,  12.0,  -2.0,  -1.0, 102, 440],
             [  999,   999,   999,   999,   0, 999] ]) #
         self.stop_num = 0;
@@ -420,7 +436,10 @@ class WaypointManagerMaprun(Node):
         if current_stop_wp == stop_wp:
             self.skipped_stop_wps.add(stop_wp)
             self.stop_num += 1
-
+            # 現在のwaypointが停止対象と一致する場合だけ次へ進める
+            if self.current_waypoint == stop_wp:
+                self.current_waypoint += 1
+                self.get_logger().info(f'Waypoint advanced: {stop_wp} -> {self.current_waypoint}')
             self.get_logger().info(f'Skip matching stop: wp={stop_wp}, 'f'next_stop_wp={int(self.stop_xy[self.stop_num, 5])}')
         else:
             self.get_logger().warning(f'Skip request ignored: requested_wp={stop_wp}, 'f'current_stop_wp={current_stop_wp}')
@@ -694,6 +713,7 @@ class WaypointManagerMaprun(Node):
         if match_percentage > self.match_per_threshold:
             #self.GpsXY = np.array([ref_slam_x, ref_slam_y])
             self.get_logger().info(f"!!!!!high priority matching: {match_percentage}!!!!!")
+            self.match_flag = 1
             self.last_match_x = ref_slam_x
             self.last_match_y = ref_slam_y
             self.last_ekf_match_x = position_x
@@ -712,6 +732,7 @@ class WaypointManagerMaprun(Node):
             #self.odom_ref_slam_publisher.publish(odom_ref_slam_msg)
 
         else:
+            self.match_flag = 0
             delta_x = position_x - self.last_ekf_match_x
             delta_y = position_y - self.last_ekf_match_y
             estimate_x = self.last_match_x + delta_x
@@ -741,6 +762,9 @@ class WaypointManagerMaprun(Node):
         #print(f"GpsXY = {self.GpsXY}")
         waypoint_path = path_msg(self.waypoints, t_stamp, 'odom')
         self.waypoint_path_publisher.publish(waypoint_path) 
+        match_msg = std_msgs.Int32()
+        match_msg.data = self.match_flag
+        self.match_success_pub.publish(match_msg)
 
         ########## map obs set ############
         resolution = self.global_reflect_map_resolution[self.current_waypoint]
@@ -970,6 +994,21 @@ class WaypointManagerMaprun(Node):
         self.position_y = y
         self.position_z = msg.pose.pose.position.z
         #self.get_logger().info(f"[get_odom] x={self.position_x:.3f}, "f"y={self.position_y:.3f}")
+        # ==================================================
+        # odom jump detection
+        # ==================================================
+        odom_jump = False
+        current_raw_pos = np.array([x, y])
+
+        if self.last_odom_raw_pos is not None:
+            odom_delta = current_raw_pos - self.last_odom_raw_pos
+            odom_distance = np.linalg.norm(odom_delta)
+            if odom_distance > self.max_odom_jump:
+                odom_jump = True
+                self.get_logger().warning(f"ODOM JUMP DETECTED: " f"distance={odom_distance:.3f} m")
+
+        # 飛んだ後の位置も新しい基準位置として保存
+        self.last_odom_raw_pos = current_raw_pos
         
         flio_q_x = msg.pose.pose.orientation.x
         flio_q_y = msg.pose.pose.orientation.y
@@ -981,10 +1020,14 @@ class WaypointManagerMaprun(Node):
         self.theta_y = 0 #pitch /math.pi*180
         self.theta_z = yaw /math.pi*180
         if self.ref_slam_track_initialized:
-            dx = x - self.ref_slam_odom_x
-            dy = y - self.ref_slam_odom_y
-            self.ref_slam_track_x += dx
-            self.ref_slam_track_y += dy
+            if odom_jump:
+                # 急激な位置ジャンプによる移動量は無視
+                self.get_logger().warning("ODOM JUMP: skip ref_slam tracking delta")
+            else:
+                dx = x - self.ref_slam_odom_x
+                dy = y - self.ref_slam_odom_y
+                self.ref_slam_track_x += dx
+                self.ref_slam_track_y += dy
 
             # 次回の差分計算の基準を更新
             self.ref_slam_odom_x = x
@@ -1014,8 +1057,12 @@ class WaypointManagerMaprun(Node):
             msg.pose.pose.position.y
         ])
         if self.prev_pos is not None:
-            distance = np.linalg.norm(current_pos - self.prev_pos)
-            self.Speed = distance / self.SmpTime
+            if odom_jump:
+                # ジャンプによる速度の異常値を防ぐ
+                self.Speed = 0.0
+            else:
+                distance = np.linalg.norm(current_pos - self.prev_pos)
+                self.Speed = distance / self.SmpTime
         else:
             self.Speed = 0
         self.prev_pos = current_pos
